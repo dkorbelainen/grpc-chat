@@ -10,7 +10,7 @@ import grpc
 from google.protobuf.timestamp_pb2 import Timestamp
 
 from chat_pb2 import Message
-from chat_pb2_grpc import ChatServicer, add_ChatServicer_to_server
+from chat_pb2_grpc import ChatServicer, ChatStub, add_ChatServicer_to_server
 
 # messages waiting to be sent; None means "end of chat"
 type Outbox = Queue[Message | None]
@@ -79,16 +79,28 @@ def run_server(port: int, outbox: Outbox) -> None:
         server.stop(grace=1).wait()
 
 
+def run_client(host: str, port: int, outbox: Outbox) -> None:
+    # peer-to-peer means a direct connection, so ignore http_proxy settings
+    options = [("grpc.enable_http_proxy", 0)]
+    with grpc.insecure_channel(f"{host}:{port}", options=options) as channel:
+        print(f"* connecting to {host}:{port}")
+        print_incoming(ChatStub(channel).Connect(outgoing(outbox)), outbox)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="peer-to-peer grpc chat")
     parser.add_argument("name", help="your user name")
-    parser.add_argument("--port", type=int, default=50051, help="port to listen on")
+    parser.add_argument("--peer", help="peer host to connect to; omit to wait for a connection")
+    parser.add_argument("--port", type=int, default=50051, help="peer port, or port to listen on")
     args = parser.parse_args()
 
     outbox: Outbox = Queue()
     Thread(target=read_input, args=(args.name, outbox), daemon=True).start()
     try:
-        run_server(args.port, outbox)
+        if args.peer is None:
+            run_server(args.port, outbox)
+        else:
+            run_client(args.peer, args.port, outbox)
     except KeyboardInterrupt:
         print("* bye")
 
